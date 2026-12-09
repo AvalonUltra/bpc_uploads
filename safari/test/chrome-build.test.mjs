@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildChrome } from '../../chrome/build.mjs';
-import { applySiteFixes } from '../build.mjs';
+import { RELEASES_URL, applyReleaseLink, applySiteFixes } from '../build.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -20,7 +20,7 @@ function files(dir) {
   return fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).sort();
 }
 
-test('Chrome build: only sites.js and the version name differ from upstream', () => {
+test('Chrome build: only sites.js, the release link and the version name differ from upstream', () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-chrome-out-'));
   const res = buildChrome({ out });
   const upstream = unzip(path.join(repo, 'bypass-paywalls-chrome-clean-master.zip'));
@@ -31,7 +31,11 @@ test('Chrome build: only sites.js and the version name differ from upstream', ()
       const a = fs.readFileSync(path.join(upstream, f));
       const b = fs.readFileSync(path.join(fixed, f));
       if (f === 'bypass-paywalls-chrome-clean-master/sites.js') assert.equal(b.toString('utf8'), applySiteFixes(a.toString('utf8')), f);
-      else if (f === 'bypass-paywalls-chrome-clean-master/manifest.json') {
+      else if (f === 'bypass-paywalls-chrome-clean-master/options/version.js') {
+        assert.equal(b.toString('utf8'), applyReleaseLink(a.toString('utf8')), f);
+        assert.ok(b.toString('utf8').includes(`var ext_url = '${RELEASES_URL}';`), 'the New release notice links to this repository');
+        assert.ok(!b.toString('utf8').includes('gitflic.ru/project/magnolia1234/bpc_uploads'), 'no link to upstream left');
+      } else if (f === 'bypass-paywalls-chrome-clean-master/manifest.json') {
         const ma = JSON.parse(a), mb = JSON.parse(b);
         assert.equal(mb.version, ma.version);
         assert.match(mb.version_name, /site fixes: thehill\.com/);
