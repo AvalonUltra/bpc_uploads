@@ -197,6 +197,25 @@ export const SITE_FIXES = [
   },
 ];
 
+// The "New release v…" notice of the popup and the options page links to
+// upstream's download page (ext_url in options/version.js). The packages built
+// here are on this repository's Releases page, so the notice links there; the
+// automatic upstream sync publishes a new release there within hours of
+// upstream's (the version check itself still asks upstream).
+export const RELEASES_URL = 'https://github.com/AvalonUltra/bpc_uploads/releases/latest';
+export const RELEASE_LINK = {
+  file: 'options/version.js',
+  why: 'the "New release" notice links to the Releases page of this repository',
+  find: "var ext_url = 'https://gitflic.ru/project/magnolia1234/bpc_uploads';",
+  replace: `var ext_url = '${RELEASES_URL}';`,
+  count: 1,
+};
+
+// options/version.js with the release link changed.
+export function applyReleaseLink(text) {
+  return patch(text, RELEASE_LINK.file, RELEASE_LINK).text;
+}
+
 // sites.js with the site fixes applied (the tests compare against this).
 export function applySiteFixes(text) {
   for (const fix of SITE_FIXES) text = patch(text, 'sites.js', fix).text;
@@ -345,6 +364,13 @@ export function build(options = {}) {
       const res = patch(fs.readFileSync(file, 'utf8'), p.file, p);
       fs.writeFileSync(file, res.text);
       applied.push({ patch: p.why, matches: res.matches });
+    }
+
+    {
+      const file = path.join(args.out, RELEASE_LINK.file);
+      const res = patch(fs.readFileSync(file, 'utf8'), RELEASE_LINK.file, RELEASE_LINK);
+      fs.writeFileSync(file, res.text);
+      applied.push({ patch: RELEASE_LINK.why, matches: res.matches });
     }
 
     // Site rules that need a fix (see SITE_FIXES).

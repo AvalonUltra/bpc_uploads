@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { SITE_FIXES, applySiteFixes, asciiJs, build } from '../build.mjs';
+import { RELEASES_URL, SITE_FIXES, applyReleaseLink, applySiteFixes, asciiJs, build } from '../build.mjs';
 import { garble, readAsWindows1252, runBackground } from './harness.mjs';
 import { ACCEPTED_HEADER_NAMES, safariRuleProblems, uncompilable } from './webkit-rules.mjs';
 import { findMismatch } from './sampler.mjs';
@@ -90,7 +90,7 @@ test('Safari build: the patched background uses the compat layer', () => {
   assert.ok(!manifest.permissions.includes('offscreen'));
   assert.equal(manifest.incognito, undefined);
   assert.match(fs.readFileSync(path.join(safariDir, 'lib', 'purify.min.js'), 'utf8'), /DOMPurify \d/);
-  assert.equal(buildResult.info.patches.length, 11);
+  assert.equal(buildResult.info.patches.length, 12);
   assert.match(bg, /if \(details\.reason == "install"\) \{\r?\n\s*bpcSafari\.firstRun\(setDefaultOptions\);\r?\n\s*\} else if \(details\.reason == "update"\)/, 'install handler not patched');
   assert.ok(!bg.includes('ext_api.runtime.openOptionsPage()'));
   assert.match(bg, /setTimeout\(function \(\) \{\n  bpcSafari\.repairSiteNames\(defaultSites\)\.then\(function \(\) \{\n    bpcSafari\.firstRun\(setDefaultOptions\);\n  \}\);\n\}, 1500\);\n$/);
@@ -630,6 +630,18 @@ test('Safari build: the page-world scripts start in a page without chrome and br
   assert.equal(world.sandbox.ext_chromium, true);
   assert.equal(messages.length, 1, 'the content script waits for the background message');
   assert.equal(world.timers.length, 0);
+});
+
+// --- The "New release" notice -------------------------------------------------
+
+test('Safari build: the New release notice links to the Releases page of this repository', () => {
+  const original = fs.readFileSync(path.join(chromeDir, 'options', 'version.js'), 'utf8');
+  const built = fs.readFileSync(path.join(safariDir, 'options', 'version.js'), 'utf8');
+  assert.equal(built, asciiJs(applyReleaseLink(original)), 'only ext_url changes');
+  assert.ok(built.includes(`var ext_url = '${RELEASES_URL}';`));
+  assert.ok(!built.includes('gitflic.ru/project/magnolia1234/bpc_uploads'), 'no link to upstream left');
+  assert.match(RELEASES_URL, /^https:\/\/github\.com\/[^/]+\/bpc_uploads\/releases\/latest$/);
+  assert.ok(buildResult.info.patches.some((p) => /New release/.test(p.patch) && p.matches === 1));
 });
 
 // --- Site fixes --------------------------------------------------------------
