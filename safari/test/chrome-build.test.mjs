@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildChrome } from '../../chrome/build.mjs';
-import { RELEASES_URL, applyReleaseLink, applySiteFixes } from '../build.mjs';
+import { LATEST_RELEASE_API, RELEASES_URL, applyReleaseCheck, applyReleaseLink, applySiteFixes } from '../build.mjs';
+import { runBackground, updateNetwork } from './harness.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -20,7 +21,7 @@ function files(dir) {
   return fs.readdirSync(dir, { recursive: true }).filter((f) => fs.statSync(path.join(dir, f)).isFile()).sort();
 }
 
-test('Chrome build: only sites.js, the release link and the version name differ from upstream', () => {
+test('Chrome build: only sites.js, the New release notice and the version name differ from upstream', () => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-chrome-out-'));
   const res = buildChrome({ out });
   const upstream = unzip(path.join(repo, 'bypass-paywalls-chrome-clean-master.zip'));
@@ -31,7 +32,10 @@ test('Chrome build: only sites.js, the release link and the version name differ 
       const a = fs.readFileSync(path.join(upstream, f));
       const b = fs.readFileSync(path.join(fixed, f));
       if (f === 'bypass-paywalls-chrome-clean-master/sites.js') assert.equal(b.toString('utf8'), applySiteFixes(a.toString('utf8')), f);
-      else if (f === 'bypass-paywalls-chrome-clean-master/options/version.js') {
+      else if (f === 'bypass-paywalls-chrome-clean-master/background.js') {
+        assert.equal(b.toString('utf8'), applyReleaseCheck(a.toString('utf8')).text, f);
+        assert.ok(b.toString('utf8').includes(`var bpcLatestRelease = '${LATEST_RELEASE_API}';`));
+      } else if (f === 'bypass-paywalls-chrome-clean-master/options/version.js') {
         assert.equal(b.toString('utf8'), applyReleaseLink(a.toString('utf8')), f);
         assert.ok(b.toString('utf8').includes(`var ext_url = '${RELEASES_URL}';`), 'the New release notice links to this repository');
         assert.ok(!b.toString('utf8').includes('gitflic.ru/project/magnolia1234/bpc_uploads'), 'no link to upstream left');
@@ -48,5 +52,30 @@ test('Chrome build: only sites.js, the release link and the version name differ 
     assert.match(sites, /#login-registration-paywall\{display:none !important\}/);
   } finally {
     for (const d of [out, upstream, fixed]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('Chrome build: the New release notice names what the newest release of this repository has', async () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'bpc-chrome-out-'));
+  const res = buildChrome({ out });
+  const fixed = unzip(res.zip);
+  try {
+    const extDir = path.join(fixed, fs.readdirSync(fixed)[0]);
+    const network = (release) => updateNetwork({ latestReleaseApi: LATEST_RELEASE_API, release, upstream: '9.9.9.9' });
+    // Upstream has a newer version, this repository has not published it yet: no notice.
+    let run = await runBackground({ extDir, flavor: 'chrome', fetchHandler: network(`v${res.version}-20261217.4.23`) });
+    assert.deepEqual(run.errors.map(String), []);
+    assert.ok(run.fetches.includes(LATEST_RELEASE_API));
+    assert.equal(run.store.ext_upd_version_new, res.version);
+    assert.equal(run.store.sites_custom_upd_version, '2099.01.01', "upstream's check still runs for its other data");
+    // This repository has published a newer version: the notice names it.
+    run = await runBackground({ extDir, flavor: 'chrome', fetchHandler: network('v8.0.0.0-20261217.4.23') });
+    assert.deepEqual(run.errors.map(String), []);
+    assert.equal(run.store.ext_upd_version_new, '8.0.0.0');
+    // No answer: no notice.
+    run = await runBackground({ extDir, flavor: 'chrome', fetchHandler: network('error') });
+    assert.equal(run.store.ext_upd_version_new, '');
+  } finally {
+    for (const d of [out, fixed]) fs.rmSync(d, { recursive: true, force: true });
   }
 });

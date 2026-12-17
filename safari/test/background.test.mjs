@@ -10,8 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { RELEASES_URL, SITE_FIXES, applyReleaseLink, applySiteFixes, asciiJs, build } from '../build.mjs';
-import { garble, readAsWindows1252, runBackground } from './harness.mjs';
+import { LATEST_RELEASE_API, RELEASES_URL, SITE_FIXES, applyReleaseLink, applySiteFixes, asciiJs, build } from '../build.mjs';
+import { garble, readAsWindows1252, runBackground, updateNetwork } from './harness.mjs';
 import { ACCEPTED_HEADER_NAMES, safariRuleProblems, uncompilable } from './webkit-rules.mjs';
 import { findMismatch } from './sampler.mjs';
 
@@ -90,7 +90,7 @@ test('Safari build: the patched background uses the compat layer', () => {
   assert.ok(!manifest.permissions.includes('offscreen'));
   assert.equal(manifest.incognito, undefined);
   assert.match(fs.readFileSync(path.join(safariDir, 'lib', 'purify.min.js'), 'utf8'), /DOMPurify \d/);
-  assert.equal(buildResult.info.patches.length, 12);
+  assert.equal(buildResult.info.patches.length, 14);
   assert.match(bg, /if \(details\.reason == "install"\) \{\r?\n\s*bpcSafari\.firstRun\(setDefaultOptions\);\r?\n\s*\} else if \(details\.reason == "update"\)/, 'install handler not patched');
   assert.ok(!bg.includes('ext_api.runtime.openOptionsPage()'));
   assert.match(bg, /setTimeout\(function \(\) \{\n  bpcSafari\.repairSiteNames\(defaultSites\)\.then\(function \(\) \{\n    bpcSafari\.firstRun\(setDefaultOptions\);\n  \}\);\n\}, 1500\);\n$/);
@@ -642,6 +642,72 @@ test('Safari build: the New release notice links to the Releases page of this re
   assert.ok(!built.includes('gitflic.ru/project/magnolia1234/bpc_uploads'), 'no link to upstream left');
   assert.match(RELEASES_URL, /^https:\/\/github\.com\/[^/]+\/bpc_uploads\/releases\/latest$/);
   assert.ok(buildResult.info.patches.some((p) => /New release/.test(p.patch) && p.matches === 1));
+});
+
+// Which version the notice names: what the popup and the options page compare
+// with the installed version (as text, like options/version.js does).
+const installedVersion = JSON.parse(fs.readFileSync(path.join(safariDir, 'manifest.json'), 'utf8')).version;
+const network = (release, upstream = '9.9.9.9') => updateNetwork({ latestReleaseApi: LATEST_RELEASE_API, release, upstream });
+const startSafari = (options) => runBackground({ extDir: safariDir, flavor: 'safari', safariVersion: [18, 4], ...options });
+
+test('Safari build: the New release notice names what the newest release of this repository has, not upstream', async () => {
+  assert.match(LATEST_RELEASE_API, /^https:\/\/api\.github\.com\/repos\/[^/]+\/bpc_uploads\/releases\/latest$/);
+  assert.equal(buildResult.info.patches.filter((p) => /New release/.test(p.patch) && p.matches === 1).length, 3);
+
+  // Upstream has a newer version, this repository has not published it yet: no notice.
+  let run = await startSafari({ fetchHandler: network(`v${installedVersion}-20261217.4.23`) });
+  assert.deepEqual(run.errors.map(String), []);
+  assert.ok(run.fetches.includes(LATEST_RELEASE_API));
+  assert.equal(run.store.ext_upd_version_new, installedVersion);
+  assert.equal(run.store.ext_version_new, installedVersion);
+  assert.equal(run.store.bpc_release_notice, true);
+  // Upstream's check still runs, for its other data, but sets no notice.
+  assert.ok(run.fetches.some((u) => u.endsWith('bpc_updates/blob/raw?file=manifest.json')));
+  assert.ok(run.fetches.some((u) => u.endsWith('bpc_updates/blob/raw?file=updates.xml')));
+  assert.equal(run.store.sites_custom_upd_version, '2099.01.01');
+  run.sandbox.setExtVersionNew('9.9.9.9');
+  await run.settle(50);
+  assert.equal(run.store.ext_upd_version_new, installedVersion, "upstream's setExtVersionNew() does nothing");
+
+  // This repository has published a newer version: the notice names it.
+  run = await startSafari({ fetchHandler: network('v8.0.0.0-20261217.4.23', '9.9.9.9') });
+  assert.deepEqual(run.errors.map(String), []);
+  assert.equal(run.store.ext_upd_version_new, '8.0.0.0');
+  assert.equal(run.store.ext_version_new, '8.0.0.0');
+  assert.ok(run.store.ext_upd_version_new > installedVersion);
+
+  // No answer, an error from GitHub, or a tag of another form: no notice, like
+  // upstream's check when it gets no answer.
+  for (const release of ['error', 403, 404, 'latest', 'v8.0.0.0', '8.0.0.0-20261217.4.23']) {
+    run = await startSafari({ fetchHandler: network(release), settleMs: 400 });
+    assert.deepEqual(run.errors.map(String), [], String(release));
+    assert.equal(run.store.ext_upd_version_new, '', String(release));
+    assert.equal(run.store.ext_version_new, '', String(release));
+  }
+});
+
+test('Safari build: a New release notice stored by an earlier build is replaced at the first start', async () => {
+  // An earlier build checked an hour ago and stored what upstream had.
+  const earlier = { ext_version_new: '9.9.9.9', ext_upd_version_new: '9.9.9.9', ext_update_check: Date.now() - 60 * 60 * 1000 };
+  const run = await startSafari({ initialStore: earlier, fetchHandler: network(`v${installedVersion}-20261217.4.23`) });
+  assert.deepEqual(run.errors.map(String), []);
+  assert.equal(run.store.ext_upd_version_new, installedVersion);
+  assert.equal(run.fetches.filter((u) => u === LATEST_RELEASE_API).length, 1);
+  assert.ok(!run.fetches.some((u) => u.includes('bpc_updates')), "upstream's check waits for its three hours");
+
+  // From then on GitHub is asked when upstream's check runs, as before.
+  const again = await startSafari({ initialStore: run.store, fetchHandler: network('v8.0.0.0-20261217.4.23') });
+  assert.ok(!again.fetches.includes(LATEST_RELEASE_API));
+  assert.equal(again.store.ext_upd_version_new, installedVersion);
+  again.sandbox.check_update();
+  await again.settle(50);
+  assert.equal(again.store.ext_upd_version_new, '8.0.0.0', 'check_update() (the options page asks for it) asks GitHub');
+
+  // With the update check turned off in the options, the stored notice goes and GitHub is not asked.
+  const off = await startSafari({ initialStore: { ...earlier, optInUpdate: false }, fetchHandler: network('v8.0.0.0-20261217.4.23') });
+  assert.deepEqual(off.errors.map(String), []);
+  assert.equal(off.store.ext_upd_version_new, '');
+  assert.ok(!off.fetches.includes(LATEST_RELEASE_API));
 });
 
 // --- Site fixes --------------------------------------------------------------

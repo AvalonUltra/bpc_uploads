@@ -109,7 +109,7 @@ safari/xcode/make-ipa.sh build/safari/dd build/safari/Bypass-Paywalls-Clean-unsi
 
 Safari 默认不允许扩展访问任何网站。没有授权的网站上，Safari 不会把网页地址告诉扩展，也不允许它注入脚本，所以扩展什么都做不了。修改请求头（Googlebot UA、Referer 等）和清除 Cookie 也同样需要授权。
 
-**第一次启用时的对话框**：扩展刚启用，Safari 就会弹出「扩展“Bypass Paywalls Clean”想要访问 gitflic.ru」（扩展启动时会到 gitflic.ru 检查更新，所以最先问到的是这个域名）。这是一次性授权全部网站的最快办法：**先勾选对话框里的复选框（英文界面是 Remember for other websites），再点「始终允许」（Always Allow）**。CI 里的 Safari 测试就是这样操作的，之后所有受支持的网站立即可用。不勾选复选框的话，只有 gitflic.ru 这一个网站被授权，新闻网站仍然不能用。
+**第一次启用时的对话框**：扩展刚启用，Safari 就会弹出「扩展“Bypass Paywalls Clean”想要访问 gitflic.ru」（扩展启动时会到 gitflic.ru 和 api.github.com 检查更新，所以最先问到的是这两个域名之一）。这是一次性授权全部网站的最快办法：**先勾选对话框里的复选框（英文界面是 Remember for other websites），再点「始终允许」（Always Allow）**。CI 里的 Safari 测试就是这样操作的，之后所有受支持的网站立即可用。不勾选复选框的话，只有问到的那一个域名被授权，新闻网站仍然不能用。
 
 如果当时选了别的，或者没有看到这个对话框，可以随时在设置里改：
 
@@ -169,7 +169,7 @@ Safari 默认不允许扩展访问任何网站。没有授权的网站上，Safa
   - 这样换进去的正文是**静态内容**：文字和图片都在，但文章里依赖脚本的互动部件不会工作，正文可能比页面其余部分稍晚出现。替换靠的是比较两个版本的正文：先找双方都有的段落，找不到就按元素的名字，再不行就换掉文章外面更大的一块（那一块里的互动部件也会失效）；全都对不上时页面保持原样（只有开头），诊断页会写明原因；
   - nationalgeographic.com 那条只设置 `X-Forwarded-For` 的规则被整条跳过。
 - **不能发送 App 请求头**：haaretz.com、haaretz.co.il、themarker.com 和 New York Post（nypost.djservices.io）的规则依赖手机 App 的自定义请求头，这一部分在 Safari 上不生效。
-- **装好的扩展不会自己更新**：上游发布新版后，仓库会自动同步并把新的安装包发布到 Releases（见下方「同步上游新版本」），但装到设备上这一步仍然要手动做（见「更新到新的构建」）。弹窗和选项页里的「New release v…」（有新版本）提示链接到本仓库的 Releases 页面（Chrome 修复版也一样）；版本号仍然是向上游查的，上游刚发布、自动同步还没跑完的那几个小时里，Releases 上可能还是上一版。如果在选项里开启了在线更新站点规则，站点规则仍会从 gitflic 更新。
+- **装好的扩展不会自己更新**：上游发布新版后，仓库会自动同步并把新的安装包发布到 Releases（见下方「同步上游新版本」），但装到设备上这一步仍然要手动做（见「更新到新的构建」）。弹窗和选项页里的「New release v…」（有新版本）提示（以及工具栏图标上的 `^`）只在本仓库打包并发布了更新的版本之后才出现：扩展向 api.github.com 查本仓库 Releases 里最新的一份，比较它的上游版本号和已安装的版本号，提示里的链接也指向那里（Chrome 修复版也一样）。上游发布了新版本、但本仓库还没同步并发布时不提示；同一个上游版本的重新构建也不提示。查询和上游原来的检查一样，在扩展启动时（最多每 3 小时一次）和打开选项页时进行，可以在选项页的 Opt-in 里关掉（check update opt-in）。如果在选项里开启了在线更新站点规则，站点规则仍会从 gitflic 更新。
 - Safari 18 以前，扩展无法读取或删除 HttpOnly Cookie。
 - 无痕浏览模式下，Safari 只支持 spanning 模式（Chrome 版用的是 split），并且需要在 Safari 扩展设置里单独允许无痕浏览。
 - Safari 每次启动后要重新装载规则，启动后最初一两秒内打开的页面可能还没有规则。
@@ -202,7 +202,8 @@ node --test --test-concurrency=1 safari/test/*.test.mjs
 - 注入网页环境的脚本在没有 `chrome` 对象的页面里能正常启动；
 - 诊断页在「没有网站权限」「一切正常」「后台没有响应」等情况下给出正确的结论。
 - 上游同步（`sync-upstream.test.mjs`，用临时的 git 仓库模拟上游和 GitHub 上的仓库）：只拿发布文件，上游里的工作流、脚本、符号链接都进不来；不像发布包的上游会被拒绝；「Upstream sync」工作流的各个步骤照实际的方式运行，包括候选提交里混进了别的文件、或者 `main` 在测试期间变了时拒绝推送，以及 issue 的开、更新和关闭（仓库关闭了 Issues 时改写到运行摘要里，并让这次运行失败）；
-- Chrome 修正版和上游原版相比只改了 `sites.js` 和版本名（`chrome-build.test.mjs`）。
+- 「New release」提示只认本仓库 Releases 里最新的版本：上游有新版本而本仓库还没发布时不提示，查不到时不提示，旧版本按上游检查结果存下的提示在第一次启动时被替换（`background.test.mjs`，`chrome-build.test.mjs`）；
+- Chrome 修正版和上游原版相比只改了 `sites.js`、「New release」提示（`background.js` 的版本来源和 `options/version.js` 的链接）和版本名（`chrome-build.test.mjs`）。
 
 `safari/test/webkit-rules.mjs` 是根据 Apple 文档、MDN 兼容性数据、WebKit 源码和引擎测试的结果整理出的**近似**模型，故意定得偏严。真实 Safari 运行时会用自己的 `isRegexSupported()` 再判断一次。
 
@@ -234,7 +235,7 @@ safari/engine/safari-app.sh
 
 引擎测试里，标签页、窗口和权限是测试程序自己模拟的。这个测试则让 Safari 应用本身通过 WebDriver（`safaridriver`，需要 Safari 18.4 以上）加载构建好的扩展，标签页、事件、权限对话框全部是 Safari 自己的：
 
-- Safari 弹出「想要访问 gitflic.ru」的对话框时，脚本像用户一样勾选复选框并点「始终允许」；
+- Safari 弹出「想要访问 gitflic.ru」（或 api.github.com）的对话框时，脚本像用户一样勾选复选框并点「始终允许」；
 - 然后依次打开同一批替身页面，检查服务器收到的请求头、被屏蔽的脚本、内容脚本对页面的修改，包括那几个「拒绝假 Googlebot」的替身网站，以及从爬虫版本取回全文这一步（Safari 确实发出了脚本设置的 Googlebot User-Agent 和 `X-Forwarded-For`）；
 - 空闲 40 秒（让 Safari 卸载后台页）后再打开两个页面，检查结果相同。
 
