@@ -197,12 +197,16 @@ export const SITE_FIXES = [
   },
 ];
 
-// The "New release v…" notice of the popup and the options page links to
-// upstream's download page (ext_url in options/version.js). The packages built
-// here are on this repository's Releases page, so the notice links there; the
-// automatic upstream sync publishes a new release there within hours of
-// upstream's (the version check itself still asks upstream).
-export const RELEASES_URL = 'https://github.com/AvalonUltra/bpc_uploads/releases/latest';
+// The "New release v…" notice of the popup and the options page. Upstream's
+// says which version upstream released and links to upstream's download page.
+// The packages built here are published on this repository's Releases page,
+// so in its builds the notice says which version the newest release there has
+// (RELEASE_CHECK) and links to it (RELEASE_LINK): it appears only once this
+// repository has built and published the newer version.
+export const REPOSITORY = 'AvalonUltra/bpc_uploads';
+export const RELEASES_URL = `https://github.com/${REPOSITORY}/releases/latest`;
+export const LATEST_RELEASE_API = `https://api.github.com/repos/${REPOSITORY}/releases/latest`;
+
 export const RELEASE_LINK = {
   file: 'options/version.js',
   why: 'the "New release" notice links to the Releases page of this repository',
@@ -214,6 +218,43 @@ export const RELEASE_LINK = {
 // options/version.js with the release link changed.
 export function applyReleaseLink(text) {
   return patch(text, RELEASE_LINK.file, RELEASE_LINK).text;
+}
+
+// background.js: check_update() (at start-up every 3 hours, and whenever the
+// options page opens) also asks GitHub for the newest release of this
+// repository, and only that sets the notice (src/release-check.js, appended).
+// Upstream's check still runs, for its other data (the version of the custom
+// sites list), but its setExtVersionNew() no longer does anything; nor does
+// the one in check_sites_updated().
+export const RELEASE_CHECK = [
+  {
+    why: 'the "New release" notice no longer says what upstream released',
+    find: 'function setExtVersionNew(check_ext_version_new, check_ext_upd_version_new = check_ext_version_new) {',
+    replace: 'function setExtVersionNew() {} function setExtVersionNew_upstream(check_ext_version_new, check_ext_upd_version_new = check_ext_version_new) {',
+    count: 1,
+  },
+  {
+    why: 'the "New release" notice says what the newest release of this repository has',
+    find: 'function check_update() {',
+    replace: 'function check_update() { bpcReleaseCheck();',
+    count: 1,
+  },
+];
+
+// background.js with the release check; also returns what was patched.
+export function applyReleaseCheck(text) {
+  const applied = [];
+  for (const p of RELEASE_CHECK) {
+    const res = patch(text, 'background.js', p);
+    text = res.text;
+    applied.push({ patch: p.why, matches: res.matches });
+  }
+  const appendix = patch(fs.readFileSync(path.join(here, 'src', 'release-check.js'), 'utf8'), 'src/release-check.js', {
+    find: '__LATEST_RELEASE_API__',
+    replace: LATEST_RELEASE_API,
+    count: 1,
+  }).text;
+  return { text: text + appendix, applied };
 }
 
 // sites.js with the site fixes applied (the tests compare against this).
@@ -356,6 +397,9 @@ export function build(options = {}) {
     }
     if (!/\bfunction setDefaultOptions\(\)/.test(bg))
       throw new Error('background.js: setDefaultOptions() not found; upstream code changed, update safari/build.mjs');
+    const releaseCheck = applyReleaseCheck(bg);
+    bg = releaseCheck.text;
+    applied.push(...releaseCheck.applied);
     bg += BACKGROUND_APPENDIX;
     fs.writeFileSync(bgFile, bg);
 

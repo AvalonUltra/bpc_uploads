@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Builds the Chrome release with the site fixes of this repository applied:
 // the upstream Chrome zip, with only sites.js changed (SITE_FIXES in
-// safari/build.mjs), the "New release" notice linking to this repository's
-// Releases page (RELEASE_LINK) and a version name that says so.
+// safari/build.mjs), the "New release" notice saying what the newest release of
+// this repository has and linking to it (RELEASE_CHECK in background.js,
+// RELEASE_LINK in options/version.js) and a version name that says so.
 //
 //   node chrome/build.mjs [--src <chrome zip>] [--out <dir>]
 //
@@ -14,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SITE_FIXES, RELEASE_LINK, applySiteFixes, applyReleaseLink } from '../safari/build.mjs';
+import { SITE_FIXES, RELEASE_LINK, applyReleaseCheck, applySiteFixes, applyReleaseLink } from '../safari/build.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -31,6 +32,10 @@ export function buildChrome(options = {}) {
     // sites.js: fails if a fix no longer matches upstream exactly once.
     const sitesFile = path.join(root, 'sites.js');
     fs.writeFileSync(sitesFile, applySiteFixes(fs.readFileSync(sitesFile, 'utf8')));
+
+    // background.js: the "New release" notice says what this repository's newest release has.
+    const backgroundFile = path.join(root, 'background.js');
+    fs.writeFileSync(backgroundFile, applyReleaseCheck(fs.readFileSync(backgroundFile, 'utf8')).text);
 
     // options/version.js: the "New release" notice links to this repository's Releases page.
     const versionFile = path.join(root, RELEASE_LINK.file);

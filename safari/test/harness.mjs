@@ -42,6 +42,26 @@ function makeEvent() {
   };
 }
 
+// A network for the update checks (runBackground's fetchHandler): the newest
+// release of this repository on GitHub (`release`: its tag, 'error' for no
+// connection, or an HTTP status) and upstream's newest version, in the
+// manifest.json and updates.xml that upstream's check reads.
+export function updateNetwork({ latestReleaseApi, release, upstream = '9.9.9.9' }) {
+  const upstreamFile = 'https://gitflic.ru/project/magnolia1234/bpc_updates/blob/raw?file=';
+  return (url) => {
+    if (url === latestReleaseApi) {
+      if (release === 'error') return 'error';
+      if (typeof release === 'number') return { status: release, body: { message: 'API rate limit exceeded' } };
+      return { body: { tag_name: release, name: `release ${release}`, draft: false, prerelease: false, assets: [] } };
+    }
+    if (url === upstreamFile + 'manifest.json') return { body: { version: upstream, sites_custom_upd_version: '2099.01.01' } };
+    if (url === upstreamFile + 'updates.xml') {
+      return { body: `<?xml version='1.0' encoding='UTF-8'?>\n<gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>\n  <app appid='lkbebcjgcmobigpeffafkodonchffocl'>\n    <updatecheck codebase='${upstreamFile}bypass-paywalls-chrome-clean-latest.crx' version='${upstream}' />\n  </app>\n</gupdate>\n` };
+    }
+    return null;
+  };
+}
+
 export async function runBackground({
   extDir,
   flavor = 'chrome',
@@ -53,6 +73,9 @@ export async function runBackground({
   fireInstalled = true, // false: like an extension first loaded while Safari starts (no install event)
   silentRefusal = null, // (rule) => true: Safari accepts the update, cannot compile it and silently restores the old rules
   initialStore = null, // extension storage left by an earlier run
+  // (url) => what the network answers the extension's fetch(): null (offline,
+  // HTTP 503), 'error' (no connection), or { status, body } (an object body is sent as JSON)
+  fetchHandler = null,
 } = {}) {
   const manifest = JSON.parse(fs.readFileSync(path.join(extDir, 'manifest.json'), 'utf8'));
   const store = initialStore ? structuredClone(initialStore) : {};
@@ -65,6 +88,7 @@ export async function runBackground({
   const errors = [];
   const logs = [];
   const timers = new Set();
+  const fetches = []; // the URLs the extension fetched
   let optionsOpened = 0;
   // Callbacks run asynchronously, like in a browser; exceptions are recorded.
   const later = (fn) => setImmediate(() => {
@@ -283,7 +307,20 @@ export async function runBackground({
       debug: () => {},
     },
     navigator: { userAgent: ua, language: 'en-US', languages: ['en-US'] },
-    fetch: () => Promise.resolve({ ok: false, status: 503, json: () => Promise.reject(new Error('offline')), text: () => Promise.resolve('') }),
+    fetch: (url) => {
+      fetches.push(String(url));
+      const answer = fetchHandler ? fetchHandler(String(url)) : null;
+      if (answer === 'error') return Promise.reject(new TypeError('Load failed'));
+      if (!answer) return Promise.resolve({ ok: false, status: 503, json: () => Promise.reject(new Error('offline')), text: () => Promise.resolve('') });
+      const status = answer.status || 200;
+      const body = typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body);
+      return Promise.resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        json: () => new Promise((resolve) => resolve(JSON.parse(body))),
+        text: () => Promise.resolve(body),
+      });
+    },
     setTimeout: (fn, ms, ...args) => { const t = setTimeout(() => { timers.delete(t); try { fn(...args); } catch (e) { errors.push(e); } }, ms); t.unref(); timers.add(t); return t; },
     clearTimeout: (t) => { clearTimeout(t); timers.delete(t); },
     setInterval: (fn, ms) => { const t = setInterval(() => { try { fn(); } catch (e) { errors.push(e); } }, ms); t.unref(); timers.add(t); return t; },
@@ -343,6 +380,7 @@ export async function runBackground({
     dnrErrors,
     scriptCalls,
     tabMessages,
+    fetches,
     // Without the marker rule the Safari build adds to verify its updates.
     sessionRules: [...sessionRules.values()].filter((r) => r.id !== MARKER_ID),
     optionsOpened,

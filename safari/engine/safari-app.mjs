@@ -53,10 +53,10 @@ const screenshot = (name) => {
 
 // Safari asks the user before the extension may touch a website, in an alert
 // that also stops the WebDriver session. The first one comes right after the
-// first start, when the extension looks for updates on gitflic.ru. This
-// answers the question the way the README tells users to: remember the choice
-// for other websites and always allow. It needs the accessibility permission
-// that CI machines give to osascript.
+// first start, when the extension looks for updates on gitflic.ru and
+// api.github.com. This answers the question the way the README tells users
+// to: remember the choice for other websites and always allow. It needs the
+// accessibility permission that CI machines give to osascript.
 const ANSWER_QUESTIONS = `
 on answerIn(theArea, placeName)
   tell application "System Events"
