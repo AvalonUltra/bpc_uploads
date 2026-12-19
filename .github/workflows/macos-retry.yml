@@ -1,0 +1,49 @@
+name: Retry without a macOS runner
+
+# Sometimes GitHub has no macOS runner to give: such a job waits in the queue,
+# is cancelled after about fifteen minutes ("The job was not acquired by Runner
+# of type hosted even after multiple attempts") and the whole run fails. On
+# main that means no packages and no release. When a run of the workflows below
+# fails, this looks at why; if the only reason is a job that got no runner, it
+# re-runs the failed jobs (the release after them too), waits for that attempt
+# and tries again while that is still the reason: six attempts in all, with a
+# longer pause each time (tools/ci/retry-no-runner.mjs). Runs that failed for
+# any other reason, older runs of a branch and runs of closed pull requests are
+# left alone.
+#
+# It only waits on a Linux runner; the macOS minutes are those of the attempts.
+
+on:
+  workflow_run:
+    workflows: [Safari extension, Safari engine test]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: Re-run jobs that got no runner
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      actions: write # re-runs the failed jobs
+      checks: read # GitHub's notes on why a job failed
+      contents: read
+      pull-requests: read # whether the pull request is still open
+    steps:
+      # This repository's script from main, never the code of the run it looks at.
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Re-run when GitHub had no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node tools/ci/retry-no-runner.mjs
