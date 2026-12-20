@@ -203,6 +203,7 @@ node --test --test-concurrency=1 safari/test/*.test.mjs
 - 诊断页在「没有网站权限」「一切正常」「后台没有响应」等情况下给出正确的结论。
 - 上游同步（`sync-upstream.test.mjs`，用临时的 git 仓库模拟上游和 GitHub 上的仓库）：只拿发布文件，上游里的工作流、脚本、符号链接都进不来；不像发布包的上游会被拒绝；「Upstream sync」工作流的各个步骤照实际的方式运行，包括候选提交里混进了别的文件、或者 `main` 在测试期间变了时拒绝推送，以及 issue 的开、更新和关闭（仓库关闭了 Issues 时改写到运行摘要里，并让这次运行失败）；
 - 「New release」提示只认本仓库 Releases 里最新的版本：上游有新版本而本仓库还没发布时不提示，查不到时不提示，旧版本按上游检查结果存下的提示在第一次启动时被替换（`background.test.mjs`，`chrome-build.test.mjs`）；
+- 分不到 macOS 机器时的重跑（`retry-no-runner.test.mjs`）：只重跑因为没分到机器而失败的运行，遇到真正的失败、更新的运行或已关闭的 Pull Request 就停，等待时间逐次加长，最多 6 次；
 - Chrome 修正版和上游原版相比只改了 `sites.js`、「New release」提示（`background.js` 的版本来源和 `options/version.js` 的链接）和版本名（`chrome-build.test.mjs`）。
 
 `safari/test/webkit-rules.mjs` 是根据 Apple 文档、MDN 兼容性数据、WebKit 源码和引擎测试的结果整理出的**近似**模型，故意定得偏严。真实 Safari 运行时会用自己的 `isRegexSupported()` 再判断一次。
@@ -268,6 +269,7 @@ WebDriver 只能看到网页，看不到扩展内部，所以这里检查的都�
   - 同步一个新版本并打包：Linux 约 8 分钟，加 macOS 打包 1 分钟（计 10 分钟）；
   - 引擎测试：macOS 约 10 分钟（计 100 分钟）。所以自动同步默认不跑它，只要 Node 测试通过就接受新版本。想让自动同步也跑引擎测试，在仓库的 Settings → Secrets and variables → Actions → Variables 里把 `UPSTREAM_SYNC_ENGINE_TEST` 设为 `on`；
   - 出于同样的原因，引擎测试只在 Pull Request 上运行（合并之后不再重复跑一遍），只改文档的提交不触发任何构建和测试。
+- **分不到 macOS 机器时自动重跑**：GitHub 偶尔没有空闲的 macOS 机器，打包或引擎测试的任务排队约 15 分钟后会被取消（「The job was not acquired by Runner」），整次运行失败，`main` 上就发布不了新版本。「Retry without a macOS runner」工作流（`.github/workflows/macos-retry.yml`）在「Safari extension」或「Safari engine test」运行失败后检查原因：如果失败的任务都是因为没分到机器，就重跑这些任务（`main` 上连同后面的发布），等这次跑完再看，最多一共 6 次，每次之间多等 10 分钟，大约能覆盖 3 个小时。因为别的原因失败、同一分支已经有更新的运行、或者 Pull Request 已经关闭时不重跑。等待只占用 Linux 机器（私有仓库按 Linux 分钟计费），macOS 只用在真正重跑的那几次上。6 次都没分到机器时，可以在 Actions 页面对那次运行点「Re-run failed jobs」；
 - **权限**：运行上游代码的任务（各项测试）对仓库只有只读权限；有写权限的任务只运行本仓库自己的脚本，并且在推到 `main` 之前会再检查一遍候选提交里只有发布文件。
 
 ### 手动同步
@@ -294,6 +296,6 @@ git commit -F /tmp/sync-message.txt
 - `xcode/convert.sh`、`xcode/set-version.mjs`、`xcode/build-app.sh`、`xcode/make-ipa.sh`：生成 Xcode 工程、写入版本号、构建应用、打包未签名 ipa（CI 也调用这些脚本）
 - `test/`：模拟环境里的测试（`harness.mjs` 模拟浏览器 API，`webkit-rules.mjs` 是 Safari 规则模型，`sampler.mjs` 做正则等价性采样）
 - `engine/`：真实 WebKit 引擎和 Safari 应用里的测试（`host.m` 是加载扩展的宿主程序，`server.mjs` 是本地替身网站，`run.sh` 运行引擎测试的全部场景，`safari-app.sh` 和 `safari-app.mjs` 驱动 Safari 应用，`report.mjs` 汇总并检查结果）
-- `../tools/sync-upstream.mjs`：同步上游的发布文件；`../tools/ci/*.sh`：「Upstream sync」工作流里提交候选、推到 `main`、开关 issue 的步骤（`issues.sh` 让它们在关闭了 Issues 的仓库里也能运行）；`../tools/release-notes.mjs`：生成 Releases 页面上的说明
+- `../tools/sync-upstream.mjs`：同步上游的发布文件；`../tools/ci/*.sh`：「Upstream sync」工作流里提交候选、推到 `main`、开关 issue 的步骤（`issues.sh` 让它们在关闭了 Issues 的仓库里也能运行）；`../tools/ci/retry-no-runner.mjs`：分不到 macOS 机器时重跑；`../tools/release-notes.mjs`：生成 Releases 页面上的说明
 - `../chrome/build.mjs`：给上游的 Chrome 包加上同样的网站修正
-- `../.github/workflows/`：`safari.yml`（构建、测试、打包、发布）、`safari-engine.yml`（引擎测试）、`upstream-sync.yml`（自动同步上游）
+- `../.github/workflows/`：`safari.yml`（构建、测试、打包、发布）、`safari-engine.yml`（引擎测试）、`upstream-sync.yml`（自动同步上游）、`macos-retry.yml`（分不到 macOS 机器时重跑）
